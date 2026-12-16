@@ -1,0 +1,252 @@
+# IT Helpdesk Agent
+
+An AI agent that completes a Tier-1 IT support workflow end to end: it answers staff IT
+questions from a support manual, checks ticket status, and opens a structured support
+ticket, with human approval for ticket escalation and when the answer is not inside the manual.
+
+Built as a **LangGraph state machine** over hybrid retrieval (vector + BM25 + RRF) against
+PostgreSQL/pgvector. The agent is deliberately **closed-book**: it answers only from the
+organisation's own documents, never from the model's general knowledge.
+
+> Status: working prototype. It runs against a live database and real LLM APIs, but it has
+> not been deployed to production. See [What remained](#what-remained).
+
+---
+
+## The problem
+
+Tier-1 IT support is mostly repetitive lookups against documentation, plus ticket
+administration. A general chatbot can't do this safely: it will confidently answer from
+training data that has nothing to do with your systems, and it can't be held accountable
+to a source. This agent is scoped so that every answer traces back to a company document,
+and every state-changing action passes a human.
+
+---
+
+## Architecture
+
+```mermaid
+flowchart TD
+    U([user message]) --> RW[rewrite<br/><i>resolve follow-ups from memory</i>]
+    RW --> TR{triage<br/><i>LLM router</i>}
+
+    TR -->|question| RE[retrieve<br/><i>vector + BM25 + RRF<br/>+ neighbour expansion</i>]
+    TR -->|status| CK[check_ticket<br/><i>PostgreSQL</i>]
+    TR -->|escalate| DR[draft_ticket<br/><i>extract + recall profile</i>]
+    TR -->|chitchat| CH[short scoped reply]
+    TR -->|out_of_scope| OS[fixed refusal<br/><i>no LLM call</i>]
+
+    RE --> GE[generate<br/><i>grounded answer</i>]
+    GE --> GU{guard<br/><i>is_answerable?</i>}
+    GU -->|yes| RS
+    GU -->|no — escalate| DR
+
+    DR --> HA[["⏸ HUMAN APPROVAL<br/>validate · edit · cancel"]]
+    HA -->|approved| CR[create_ticket<br/><i>PostgreSQL</i>]
+    HA -->|rejected| RS
+    CR --> RS
+
+    CK --> RS
+    CH --> RS
+    OS --> RS
+    RS[respond<br/><i>reply + record turn</i>] --> E([END])
+
+    style GU fill:#ffe6e6,stroke:#c00
+    style HA fill:#fff4d6,stroke:#d90
+    style E fill:#eee
+```
+
+## Two pipelines
+
+The system has an **offline** half that builds the knowledge base and an **online** half
+that answers questions. They're separate folders and run independently.
+
+### 1. Ingestion — runs once, offline (`pipeline/`)
+
+Turns a PDF manual into a searchable, enriched vector store.
+
+| Step | How | Output |
+|---|---|---|
+| **Parse** | LlamaParse (agentic tier) | PDF → clean markdown |
+| **Chunk** | header-aware + recursive splitter | chunks that respect section structure |
+| **Enrich** | GPT-4o-mini | adds a summary, hypothetical questions and key entities to each chunk |
+| **Embed & load** | `text-embedding-3-small` → pgvector | `documents` table with an HNSW index |
+
+*Why enrich?* The embedded text includes the questions a user might ask, which closes the
+vocabulary gap between how people phrase problems and how manuals phrase solutions. Only
+the original content is shown to the model — the enrichment exists purely to improve recall.
+
+### 2. Retrieval + agent — runs on every message (`retrieval/`, `agent/`, `graph.py`)
+
+| Step | What happens |
+|---|---|
+| **Expand** | an LLM adds technical synonyms to the user's query |
+| **Search** | dense (pgvector/HNSW) and sparse (BM25) search run over the same corpus |
+| **Fuse** | Reciprocal Rank Fusion merges the two rankings into one |
+| **Widen** | neighbouring chunks are pulled in and ordered by document position |
+| **Generate** | a grounded answer, plus an `is_answerable` flag |
+| **Act** | answer the user, or escalate to a ticket behind human approval |
+
+---
+
+## How it works
+
+**Hybrid retrieval.** Dense vector search (`text-embedding-3-small`, pgvector + HNSW) runs
+alongside BM25 keyword search. The two rankings are merged with **Reciprocal Rank Fusion**,
+so a chunk ranking well on *either* signal surfaces. The query is first expanded with
+technical synonyms by an LLM to close the vocabulary gap between how users phrase problems
+and how manuals phrase solutions.
+
+**Neighbour expansion.** Fixed-size chunking splits multi-step procedures, so a hit can
+begin at "step 4". After fusion, the adjacent chunks of each hit are pulled in and ordered
+by document position, so procedures reach the model whole.
+
+**Groundedness guard.** Generation is constrained to the retrieved context and returns a
+structured response including an `is_answerable` flag. If the retrieved documents don't
+support an answer, the agent does **not** answer — it routes to escalation.
+
+**Human-in-the-loop.** The graph *pauses* (LangGraph interrupt) before any ticket is
+written. The reviewer sees the drafted ticket, can **edit any field**, and must approve.
+Rejection clears the pause and the agent continues normally. No state-changing action
+happens without a person.
+
+**Memory.** Short-term conversation state lives in the graph's checkpointer (with a
+sliding-window reducer); a long-term Store remembers the user's profile across
+conversations, so the agent stops re-asking for name and contact.
+
+---
+
+## Engineering decisions
+
+**Deterministic code vs. the model.** Retrieval, RRF scoring, routing logic and every
+database query are plain code, correctness there must be guaranteed. The model is used
+only for language tasks: intent classification, query rewriting and expansion, answer
+generation, and field extraction. Committing a ticket requires a human.
+
+**Guard (online) vs. evaluation (offline).** The same judge idea is used twice, in
+different places. At runtime, a cheap self-reported `is_answerable` flag gates every answer.
+Offline, a second model scores faithfulness in batch to produce a quality metric. Running
+the full judge on every live answer would double cost and latency for no runtime benefit.
+
+**Validation before action.** Ticket fields are typed and validated with Pydantic (enum
+urgency, email/phone format). Missing required fields are **collected by asking the user**,
+with each entry re-validated — never guessed, never left blank, never a dead end.
+
+**Scope enforced at the router.** Out-of-scope requests return a **fixed string with no LLM
+call**, so the refusal cannot be prompt-injected regardless of input.
+
+---
+
+## Evaluation
+
+An LLM-as-judge harness (`eval/rag_evaluator.py`) scores the pipeline over 14 questions —
+11 in-scope, 3 deliberately outside the manual — on two axes:
+
+| Metric | Result |
+|---|---|
+| **Faithfulness** (is every claim backed by retrieved context, 1–5) | **4.93 / 5.00** |
+| **Answerability accuracy** (did the guard correctly judge what it can answer) | **12 / 14 (86%)** |
+
+**The two mismatches were informative, not defects:**
+
+- *"How do I fix error 804?"* : the manual **cross-references** a separate Error Message
+  Reference Guide rather than containing the fix, so the agent correctly reported it
+  couldn't answer. A topic appearing in the corpus doesn't make a question answerable.
+- *"card not working"* : a terse query retrieved related procedures but no troubleshooting
+  content, so the guard escalated. This is a real limitation: vague queries should trigger a
+  **clarifying question** before escalation.
+
+Faithfulness measures groundedness, not completeness. Retrieval precision and
+answer-relevance metrics would be the next additions.
+
+---
+
+## Project structure
+
+```
+it-helpdesk-agent/
+├── graph.py              # the LangGraph agent: state, nodes, routing, interrupt
+├── app.py                # CLI runner: slot-filling, review/edit, approval
+├── pipeline/             # offline ingestion: parse → chunk → enrich → embed → load
+├── retrieval/            # hybrid search: expansion, vector + BM25, RRF, neighbours
+├── agent/                # grounded generation, query rewriting, ticket operations
+├── eval/                 # LLM-as-judge faithfulness + answerability harness
+└── ingestion/            # runtime DB connection and BM25 index loading
+```
+
+---
+
+## Setup
+
+**Requires:** Python 3.11+, a PostgreSQL database with the `pgvector` extension
+(this was built on [Neon](https://neon.tech)), an OpenAI API key, and a LlamaCloud key
+for PDF parsing.
+
+```bash
+pip install -r requirements.txt
+cp .env.example .env        # then fill in your keys
+```
+
+Create the tables:
+
+```sql
+CREATE EXTENSION IF NOT EXISTS vector;
+
+CREATE TABLE documents (
+    id            SERIAL PRIMARY KEY,
+    content       TEXT,
+    metadata      JSONB,
+    content_hash  TEXT UNIQUE,
+    embedding     VECTOR(1536)
+);
+CREATE INDEX ON documents USING hnsw (embedding vector_cosine_ops);
+
+CREATE TABLE support_tickets (
+    ticket_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    ticket_number VARCHAR(20) UNIQUE DEFAULT ('INC' || nextval('ticket_number_seq')),
+    username      VARCHAR(255),
+    contact_no    VARCHAR(50),
+    urgency       VARCHAR(50),
+    status        VARCHAR(50) DEFAULT 'active',
+    case_history  TEXT,
+    created_at    TIMESTAMP DEFAULT NOW()
+);
+```
+
+Build the knowledge base (place your own PDF in `data/raw_pdfs/` first):
+
+```bash
+python pipeline/parse_pdf.py     # parse PDF → markdown
+python pipeline/chunker.py         # markdown → chunks
+python pipeline/enricher.py        # add summaries, questions, entities
+python pipeline/cloud_ingest.py    # embed → load into pgvector
+```
+
+Run:
+
+```bash
+python app.py                      # the agent
+python -m eval.rag_evaluator       # the evaluation harness
+```
+
+---
+
+## What remained
+
+Honest list of what would be needed for production:
+
+- **Clarifying questions** for vague queries instead of escalating straight to a ticket
+- **Monitoring and alerting** — structured logs, latency and cost tracking per turn
+- **Persistent memory** — the Store is in-memory; swap to the Postgres-backed store
+- **Authentication and permissions** — currently a single hardcoded user identity
+- **Retrieval metrics** — context precision/recall alongside faithfulness
+- **Chunking experiments** — 256 characters fragments procedures; 512 with larger overlap
+  is worth evaluating against the harness
+- **A web interface** — currently CLI only
+
+---
+
+## Stack
+
+Python · LangGraph · OpenAI (GPT-4o-mini, text-embedding-3-small) · PostgreSQL + pgvector ·
+rank-bm25 · Pydantic · LlamaParse

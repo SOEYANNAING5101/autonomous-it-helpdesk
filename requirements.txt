@@ -1,0 +1,10 @@
+openai
+python-dotenv
+pydantic
+psycopg2-binary
+pgvector
+numpy
+rank-bm25
+langgraph
+langchain-text-splitters
+llama-cloud
