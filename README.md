@@ -135,6 +135,12 @@ with each entry re-validated — never guessed, never left blank, never a dead e
 **Scope enforced at the router.** Out-of-scope requests return a **fixed string with no LLM
 call**, so the refusal cannot be prompt-injected regardless of input.
 
+**Observability.** Every turn is logged to `logs/turns.jsonl` with its route, outcome,
+latency, LLM call count, token usage and computed cost. A module-level accumulator
+collects usage from each OpenAI call across all four modules, and the record is written
+in a `finally` block so turns that abort early are still logged. `summarize_logs.py`
+aggregates it into per-route latency and cost.
+
 ---
 
 ## Evaluation
@@ -146,6 +152,43 @@ An LLM-as-judge harness (`eval/rag_evaluator.py`) scores the pipeline over 14 qu
 |---|---|
 | **Faithfulness** (is every claim backed by retrieved context, 1–5) | **4.93 / 5.00** |
 | **Answerability accuracy** (did the guard correctly judge what it can answer) | **12 / 14 (86%)** |
+
+### Performance
+
+Instrumented per turn (`monitoring.py` → `logs/turns.jsonl`, aggregated by
+`summarize_logs.py`). Measured over a 19-turn session covering all five routes:
+
+| Metric | Value |
+|---|---|
+| Median latency | ~6.6 s (wall-clock) |
+| LLM calls per turn | ~4 |
+| Tokens per turn | ~1,400 |
+| Cost per turn | ~$0.0002 |
+| Session cost (19 turns) | ~$0.005 |
+
+| Route | Turns | Median latency | Cost per turn |
+|---|---|---|---|
+| `question` | 10 | ~7.9 s | $0.00034 |
+| `escalate` | 2 | ~9.2 s | $0.00018 |
+| `status` | 3 | ~3.9 s | $0.00015 |
+| `chitchat` | 2 | ~3.8 s | $0.00013 |
+| `out_of_scope` | 2 | ~2.3 s | $0.00010 |
+
+**Reading the numbers:**
+
+- **Latency is call count, not model speed.** Every turn runs rewrite → triage; the
+  question path adds expand → embed → generate. Four sequential round-trips at
+  ~1.5 s each explains the ~6.6 s median. Merging rewrite and triage into a single
+  call is the obvious optimisation.
+- **`out_of_scope` is the cheapest and fastest route** — the refusal is a fixed string
+  with no generation, so only rewrite and triage run. It was made deterministic so it
+  can't be prompt-injected; it turns out that's also the cheapest path in the system.
+- **`escalate` latency is misleading** — the timer wraps the whole turn, so it includes
+  the human typing a name, contact and approval. Its *system* time is lower than
+  `question`'s, since it does no retrieval. Splitting system time from wall-clock time
+  is a known gap in the instrumentation.
+- **Cost is dominated by retrieval**, which carries 3–5 document chunks into the
+  generation prompt. At ~$0.0002 per turn, a 1,000-turn day costs about $0.20.
 
 **The two mismatches were informative, not defects:**
 
@@ -235,14 +278,18 @@ python -m eval.rag_evaluator       # the evaluation harness
 
 Honest list of what would be needed for production:
 
+- **Document-level permissions** — retrieval currently returns any chunk to any user;
+  production needs an ACL filter so users only see documents they're cleared for
+- **Authentication** — user identity is a constant; the Store is already namespaced by
+  user, so this means reading the id from the auth token instead
 - **Clarifying questions** for vague queries instead of escalating straight to a ticket
-- **Monitoring and alerting** — structured logs, latency and cost tracking per turn
-- **Persistent memory** — the Store is in-memory; swap to the Postgres-backed store
-- **Authentication and permissions** — currently a single hardcoded user identity
+- **Alerting** on top of the existing logging — thresholds on latency, cost and error rate
+- **Persistent conversations** — the Store is Postgres-backed, but the checkpointer is
+  still in-memory; `PostgresSaver` would let conversations survive a restart
 - **Retrieval metrics** — context precision/recall alongside faithfulness
 - **Chunking experiments** — 256 characters fragments procedures; 512 with larger overlap
   is worth evaluating against the harness
-- **A web interface** — currently CLI only
+- **Retention and deletion** — stored profiles need a TTL and a "forget me" path
 
 ---
 

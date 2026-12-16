@@ -3,7 +3,7 @@ import re
 from openai import OpenAI
 from pydantic import BaseModel,Field
 from dotenv import load_dotenv
-
+from monitoring import track
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -39,6 +39,7 @@ def generate_response(user_query,full_context):
         ],
         response_format=HelpDeskResponse
     )
+    track(response)
     return response.choices[0].message.parsed
 
 def rewrite_query(chat_history:list,latest_query:str)->str:
@@ -67,4 +68,5 @@ def rewrite_query(chat_history:list,latest_query:str)->str:
         messages=[{"role":"user","content":prompt}],
         temperature=0.0
     )
+    track(response)
     return response.choices[0].message.content.strip()

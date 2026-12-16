@@ -4,6 +4,7 @@ from dotenv import load_dotenv
 from openai import OpenAI
 import numpy as np
 from ingestion.database import conn, bm25index,documents_dict,corpus_ids
+from monitoring import track
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -21,6 +22,7 @@ def expand_query(user_query):
             {"role":"user","content":user_query}
         ]
     )
+    track(response)
     llm_expansion = response.choices[0].message.content.strip()
     return f"{user_query} {llm_expansion}"
 
@@ -48,6 +50,7 @@ def retrieve_documents(user_query,top_k=5,expand_neighbours=True):
         model="text-embedding-3-small",
         input=expanded_query
     )
+    track(response,"text-embedding-3-small")
     user_vector = np.array(response.data[0].embedding)
 
     cursor = conn.cursor()

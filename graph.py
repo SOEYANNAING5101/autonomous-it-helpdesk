@@ -6,7 +6,8 @@ from pydantic import BaseModel, Field
 
 from langgraph.graph import StateGraph, START, END
 from langgraph.checkpoint.memory import MemorySaver
-from langgraph.store.memory import InMemoryStore
+from psycopg import Connection
+from langgraph.store.postgres import PostgresStore
 from langgraph.store.base import BaseStore
 
 from retrieval.hybrid_searcher import retrieve_documents
@@ -17,11 +18,14 @@ from agent.triage_agent import (
     save_ticket_neon,
     ITSupportTicket,
 )
+from monitoring import track
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-
-store = InMemoryStore()        
+_store_conn = Connection.connect(os.getenv("DATABASE_URL"), autocommit=True)
+store = PostgresStore(_store_conn)
+store.setup()
+        
 USER_ID = "default_user"
 def append_capped(left: list, right: list) -> list:
     """Reducer: append new turns, keep only the last 8 (sliding window)."""
@@ -67,7 +71,7 @@ def rewrite_node(state:State):
     return {"standalone_query": standalone, "needs_ticket_number": False}
 
 def triage_node(state:State):
-    result = client.chat.completions.parse(
+    response = client.chat.completions.parse(
         model="gpt-4o-mini",
         messages=[
             {"role":"developer","content":"You are an IT helpdesk triage router. Classify the user's message."},
@@ -75,7 +79,9 @@ def triage_node(state:State):
         ],
         response_format=TriageDecision,
         temperature=0.0
-        ).choices[0].message.parsed.route
+        )
+    track(response)
+    result = response.choices[0].message.parsed.route
     print(f"[TRIAGE] route = {result}")
     return {"route": result}
 
@@ -90,7 +96,7 @@ def generate_node(state:State):
 
 
 def check_status_node(state: State):
-    ref = client.chat.completions.parse(
+    response = client.chat.completions.parse(
         model='gpt-4o-mini',
          messages=[
             {"role": "developer", "content": "Extract the ticket number from the user's message. Empty string if none."},
@@ -98,7 +104,9 @@ def check_status_node(state: State):
         ],
         response_format=TicketRef,
         temperature=0.0
-    ).choices[0].message.parsed
+    )
+    track(response)
+    ref = response.choices[0].message.parsed
     num = ref.ticket_number.strip()
     if not num:
         return {"answer": "I'll need the ticket number to look that up.",
@@ -134,7 +142,7 @@ Rules:
 Keep it under 30 words."""
 
 def chitchat_node(state: State):
-    reply = client.chat.completions.create(
+    response = client.chat.completions.create(
         model="gpt-4o-mini",
         messages=[
             {"role": "developer", "content": CHITCHAT_SYSTEM},
@@ -142,7 +150,9 @@ def chitchat_node(state: State):
         ],
         temperature=0.5,
         max_tokens=60,
-    ).choices[0].message.content.strip()
+    )
+    track(response)
+    reply = response.choices[0].message.content.strip()
     return {"answer": reply}
 def out_of_scope_node(state: State):
     return {"answer": "Sorry, I can't help with that — I'm an IT helpdesk assistant. I can only "

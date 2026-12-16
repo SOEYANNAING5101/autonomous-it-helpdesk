@@ -7,6 +7,7 @@ from openai import OpenAI
 from ingestion.database import conn
 from pydantic import BaseModel,Field
 from pydantic import ValidationError
+from monitoring import track
 
 load_dotenv()
 client =OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
@@ -78,14 +79,17 @@ def escalate_ticket_data(escalation_history:list)->ITSupportTicket:
     - If urgency is not stated, infer it from the severity of the issue.
     Never invent a name or contact.
     """
-    raw = client.chat.completions.parse(
+    response = client.chat.completions.parse(
         model="gpt-4o-mini",
         messages=[
             {"role":"developer","content":system_prompt},
             {"role":"user","content":history_text}
             ],
         response_format=TicketExtraction
-    ).choices[0].message.parsed
+    )
+    track(response)
+    raw = response.choices[0].message.parsed
+
     try:
         return ITSupportTicket(**raw.model_dump())
     except ValidationError:
