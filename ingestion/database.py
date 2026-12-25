@@ -7,13 +7,39 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
+DB_URL = os.getenv("DATABASE_URL")
+_conn = None
+
+def _connect():
+    c = psycopg2.connect(DB_URL, keepalives=1, keepalives_idle=30,
+                         keepalives_interval=10, keepalives_count=5)
+    c.autocommit = True
+    register_vector(c)
+    return c
+
+def get_conn():
+    """Return a live connection. Neon closes idle connections, so reconnect if needed."""
+    global _conn
+    if _conn is None or _conn.closed:
+        _conn = _connect()
+        return _conn
+    try:
+        with _conn.cursor() as cur:
+            cur.execute("SELECT 1")
+    except (psycopg2.OperationalError, psycopg2.InterfaceError):
+        try:
+            _conn.close()
+        except Exception:
+            pass
+        _conn = _connect()
+    return _conn
+
 print("Connecting to PostgreSQL...")
-conn = psycopg2.connect(os.getenv("DATABASE_URL"))
-register_vector(conn)
+get_conn()
 
 def load_bm25_index():
     print("Loading documents from database for BM25 indexing...")
-    cursor = conn.cursor()
+    cursor = get_conn().cursor()
     cursor.execute("SELECT id,content,metadata->>'section' FROM documents")
     rows = cursor.fetchall()
     cursor.close()

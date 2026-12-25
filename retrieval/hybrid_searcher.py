@@ -3,7 +3,7 @@ import re
 from dotenv import load_dotenv
 from openai import OpenAI
 import numpy as np
-from ingestion.database import conn, bm25index,documents_dict,corpus_ids
+from ingestion.database import get_conn, bm25index,documents_dict,corpus_ids
 from monitoring import track
 load_dotenv()
 
@@ -53,7 +53,7 @@ def retrieve_documents(user_query,top_k=5,expand_neighbours=True):
     track(response,"text-embedding-3-small")
     user_vector = np.array(response.data[0].embedding)
 
-    cursor = conn.cursor()
+    cursor = get_conn().cursor()
     cursor.execute(
         """
         SELECT id 

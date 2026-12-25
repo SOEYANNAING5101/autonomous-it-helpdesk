@@ -4,7 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from dotenv import load_dotenv
 from openai import OpenAI
-from ingestion.database import conn
+from ingestion.database import get_conn
 from pydantic import BaseModel,Field
 from pydantic import ValidationError
 from monitoring import track
@@ -51,6 +51,7 @@ class ITSupportTicket(BaseModel):
         return gaps
 
 def save_ticket_neon(ticket:ITSupportTicket)->str:
+    conn = get_conn()
     cursor = conn.cursor()
     cursor.execute(
         """
@@ -101,7 +102,7 @@ def check_ticket_status(ticket_number:str)->str:
     print(f"ticket_number passed: {ticket_number}")
     if not ticket_number.strip():
         return "No ticket number provided."
-    cursor=conn.cursor()
+    cursor=get_conn().cursor()
     try:
         cursor.execute(
             """
