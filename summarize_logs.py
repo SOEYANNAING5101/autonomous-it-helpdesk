@@ -3,7 +3,7 @@ import statistics
 from collections import Counter
 from pathlib import Path
 
-LOG = Path("logs/turns.jsonl")
+LOG = Path("logs/turns.json")
 rows = [json.loads(l) for l in LOG.read_text(encoding="utf-8").splitlines() if l.strip()]
 
 if not rows:

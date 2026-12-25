@@ -110,9 +110,12 @@ written. The reviewer sees the drafted ticket, can **edit any field**, and must 
 Rejection clears the pause and the agent continues normally. No state-changing action
 happens without a person.
 
-**Memory.** Short-term conversation state lives in the graph's checkpointer (with a
-sliding-window reducer); a long-term Store remembers the user's profile across
-conversations, so the agent stops re-asking for name and contact.
+**Memory.** Both kinds of memory live in PostgreSQL, so the app process keeps no
+conversation state of its own. A `PostgresSaver` checkpointer saves each conversation
+under its `thread_id` (with a sliding-window reducer), so a chat resumes after a restart.
+A ticket awaiting approval survives a crash too: reopening the session brings the review
+back. A separate `PostgresStore` keeps the user's profile (username, contact number) across conversations, so the
+agent stops re-asking for name and contact.
 
 ---
 
@@ -125,7 +128,7 @@ generation, and field extraction. Committing a ticket requires a human.
 
 **Guard (online) vs. evaluation (offline).** The same judge idea is used twice, in
 different places. At runtime, a cheap self-reported `is_answerable` flag gates every answer.
-Offline, a second model scores faithfulness in batch to produce a quality metric. Running
+Offline, a separate LLM-as-judge call scores faithfulness in batch to produce a quality metric. Running
 the full judge on every live answer would double cost and latency for no runtime benefit.
 
 **Validation before action.** Ticket fields are typed and validated with Pydantic (enum
@@ -135,7 +138,7 @@ with each entry re-validated — never guessed, never left blank, never a dead e
 **Scope enforced at the router.** Out-of-scope requests return a **fixed string with no LLM
 call**, so the refusal cannot be prompt-injected regardless of input.
 
-**Observability.** Every turn is logged to `logs/turns.jsonl` with its route, outcome,
+**Observability.** Every turn is logged to `logs/turns.json` with its route, outcome,
 latency, LLM call count, token usage and computed cost. A module-level accumulator
 collects usage from each OpenAI call across all four modules, and the record is written
 in a `finally` block so turns that abort early are still logged. `summarize_logs.py`
@@ -155,7 +158,7 @@ An LLM-as-judge harness (`eval/rag_evaluator.py`) scores the pipeline over 14 qu
 
 ### Performance
 
-Instrumented per turn (`monitoring.py` → `logs/turns.jsonl`, aggregated by
+Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 `summarize_logs.py`). Measured over a 19-turn session covering all five routes:
 
 | Metric | Value |
@@ -284,12 +287,12 @@ Honest list of what would be needed for production:
   user, so this means reading the id from the auth token instead
 - **Clarifying questions** for vague queries instead of escalating straight to a ticket
 - **Alerting** on top of the existing logging — thresholds on latency, cost and error rate
-- **Persistent conversations** — the Store is Postgres-backed, but the checkpointer is
-  still in-memory; `PostgresSaver` would let conversations survive a restart
 - **Retrieval metrics** — context precision/recall alongside faithfulness
 - **Chunking experiments** — 256 characters fragments procedures; 512 with larger overlap
   is worth evaluating against the harness
 - **Retention and deletion** — stored profiles need a TTL and a "forget me" path
+- **Session ownership**: anyone with a session ID can open that conversation; production
+  needs a check that the session belongs to the signed-in user
 
 ---
 

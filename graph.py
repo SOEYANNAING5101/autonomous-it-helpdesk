@@ -5,9 +5,10 @@ from openai import OpenAI
 from pydantic import BaseModel, Field
 
 from langgraph.graph import StateGraph, START, END
-from langgraph.checkpoint.memory import MemorySaver
 from psycopg import Connection
+from psycopg.rows import dict_row
 from langgraph.store.postgres import PostgresStore
+from langgraph.checkpoint.postgres import PostgresSaver
 from langgraph.store.base import BaseStore
 
 from retrieval.hybrid_searcher import retrieve_documents
@@ -22,9 +23,19 @@ from monitoring import track
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-_store_conn = Connection.connect(os.getenv("DATABASE_URL"), autocommit=True)
+_store_conn = Connection.connect(os.getenv("DATABASE_URL"), autocommit=True,
+                                 keepalives=1, keepalives_idle=30,
+                                 keepalives_interval=10, keepalives_count=5)
 store = PostgresStore(_store_conn)
 store.setup()
+_ckpt_conn = Connection.connect(
+    os.getenv("DATABASE_URL"),
+    autocommit=True,
+    prepare_threshold=0,
+    row_factory=dict_row
+)
+checkpointer = PostgresSaver(_ckpt_conn)
+checkpointer.setup()
         
 USER_ID = "default_user"
 def append_capped(left: list, right: list) -> list:
@@ -204,7 +215,7 @@ builder.add_edge("chitchat","respond")
 builder.add_edge("out_of_scope","respond")
 builder.add_edge("respond",END)
 graph = builder.compile(
-    checkpointer=MemorySaver(),
+    checkpointer=checkpointer,
     store=store,
     interrupt_before=['create_ticket']
     )

@@ -2,7 +2,7 @@ import json
 from datetime import datetime, timezone
 from pathlib import Path
 
-LOG_PATH = Path("logs/turns.jsonl")
+LOG_PATH = Path("logs/turns.json")
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 PRICING = {
