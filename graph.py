@@ -55,18 +55,17 @@ class State(TypedDict):
     needs_ticket_number: bool
 
 class TriageDecision(BaseModel):
-    route: Literal["question", "status", "escalate", "chitchat", "out_of_scope"] = Field(
+    route: Literal["question", "ticket_status", "escalate", "chitchat", "out_of_scope"] = Field(
         description=(
-            "'question': an IT support matter — systems, software, hardware, access, accounts, "
-            "errors, policies. INCLUDES short topic phrases with no verb, like 'RFID policies' "
+            "'question': an IT support matter including systems, software, hardware, access, accounts, "
+            "errors, policies and installing or using software, device or account, including personal ones. INCLUDES short topic phrases with no verb, like 'RFID policies' "
             "or 'error 804'. Choose this for any IT topic, whether or not it seems documented. "
-            "'status': asks about the status of an existing support ticket. "
-            "'escalate': asks to open or raise a new support ticket. "
+            "'ticket_status': asks about the status of an existing support ticket only. The status of a server or system is a question. "
+            "'escalate': asks to open or raise a new support ticket, or ask for a person from IT to contact, visit or help them, even without mentioning a ticket. "
             "'chitchat': greetings, thanks, or simple small talk. "
-            "'out_of_scope': a request outside IT support — writing, coding help, general "
-            "knowledge, personal tasks, asking the assistant to build or create something, "
-            "or questions about the assistant itself or the conversation (e.g. 'how many "
-            "questions have I asked')."
+            "'out_of_scope': a request outside IT support including writing, coding, general knowledge, "
+            "non IT personal tasks, asking the assistant to build or create something, "
+            "or questions about the assistant itself or the conversation (e.g. 'how many questions have I asked')."
         )
     )
 class TicketRef(BaseModel):
@@ -198,7 +197,7 @@ builder.add_edge(START,"rewrite")
 builder.add_edge("rewrite","triage")
 builder.add_conditional_edges("triage",route_after_triage,{
     "question": "retrieve",
-    "status": "check_status",
+    "ticket_status": "check_status",
     "escalate": "draft_ticket",
     "chitchat": "chitchat",
     "out_of_scope": "out_of_scope",

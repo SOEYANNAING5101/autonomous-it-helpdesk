@@ -5,6 +5,7 @@ from pydantic import BaseModel,Field
 
 from retrieval.hybrid_searcher import retrieve_documents
 from agent.helpdesk_agent import generate_response
+from graph import triage_node
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -48,56 +49,108 @@ def grade_faithfulness(question,context,generated_answer):
         temperature=0.0
     )
     return response.choices[0].message.parsed
+# Known issues to fix after the baseline:
+# 1. Definition given when the user wants a value (answer relevance)
+# 2. rewrite_query adds details the user didn't say
+# 3. Vague questions should get a clarifying question
+# 4. Router sends "IMS Server status" to status: it reacts to the word "status"
+
 TEST_CASES = [
-    # --- answerable from the IBM ISAM ESSO manual ---
-    {"q": "What is a hybrid smart card policy?",                      "answerable": True},
-    {"q": "What are the RFID policies?",                              "answerable": True},
-    {"q": "How do I enable ActiveCode for the user?",                 "answerable": True},
-    {"q": "How do I delete ActiveCode for users?",                    "answerable": True},
-    {"q": "How do I log in to AccessAdmin?",                          "answerable": True},
-    {"q": "How do I lock the ActiveCode-enabled authentication service for a user?", "answerable": True},
-    {"q": "What is the IMS Server status?",                           "answerable": True},
-    # --- NOT in the manual: the guard should refuse ---
-    {"q": "How do I install Microsoft Office on my laptop?",          "answerable": False},
-    {"q": "How do I reset my personal Gmail password?",               "answerable": False},
-    {"q": "What is the company holiday policy?",                      "answerable": False},
-    {"q": "What is the difference between RFID policies and hybrid smart card policies?", "answerable": True},
-    {"q": "How do I fix error 804?",                                  "answerable": True},
-    {"q": "What is the time expiry for RFID-only unlock?",            "answerable": True},
-    {"q": "card not working",                                         "answerable": True},
+    # --- answerable from the manual ---
+    {"q": "how do i revoke a lost smart card?",                                  "answerable": True,  "route": "question"},      
+    {"q": "How do I lock a user's wallet while they are on long leave?",         "answerable": True,  "route": "question"},     
+    {"q": "user forgot password, how to generate an authorization code",         "answerable": True,  "route": "question"},    
+    {"q": "Can a help desk officer modify system policies?",                     "answerable": True,  "route": "question"}, 
+    {"q": "Which command shows the priority of a policy?",                       "answerable": True,  "route": "question"},
+    {"q": "I can't log in to AccessAdmin?",                       "answerable": True,  "route": "question"},
+    {"q": "What is a hybrid smart card policy?",                      "answerable": True, "route":"question"},
+    {"q": "What are the RFID policies?",                              "answerable": True,"route":"question"},
+    {"q": "How do I enable ActiveCode for the user?",                 "answerable": True,"route":"question"},
+    {"q": "How do I delete ActiveCode for users?",                    "answerable": True,"route":"question"},
+    {"q": "How do I log in to AccessAdmin?",                          "answerable": True,"route":"question"},
+    {"q": "How do I lock the ActiveCode-enabled authentication service for a user?", "answerable": True,"route":"question"},
+    {"q": "What is the IMS Server status?",                           "answerable": True,"route":"question"},
+    {"q": "What is the difference between RFID policies and hybrid smart card policies?", "answerable": True,"route":"question"},
+    {"q": "What is the time expiry for RFID-only unlock?",            "answerable": True,"route":"question"},
+    # --- IT, but not in the manual ---
+    {"q": "How do I connect my laptop to the office wifi?",                      "answerable": False, "route": "question"},
+    {"q": "How do I install Microsoft Office on my laptop?",          "answerable": False,"route":"question"},
+    {"q": "How do I reset my personal Gmail password?",               "answerable": False,"route":"question"},
+    {"q": "How do I fix error 804?",                                  "answerable": False,"route":"question"},
+    {"q": "card not working",                                         "answerable": False,"route":"question"},   
+    # --- wants a ticket ---
+    {"q": "I cannot turn on my laptop. Please open a ticket.",                   "answerable": None,  "route": "escalate"},
+    {"q": "Please open a ticket, I can't log in to AccessAdmin",                 "answerable": None,  "route": "escalate"},
+    {"q": "I want to raise a request for a new RFID card",                       "answerable": None,  "route": "escalate"},
+    {"q": "My monitor keeps flickering, can someone from IT come and look?",     "answerable": None,  "route": "escalate"},
+    # --- checks a ticket ---
+    {"q": "Where is INC1001?",                                                   "answerable": None,  "route": "ticket_status"},
+    {"q": "my ticket INC1001 is still not fixed",                                "answerable": None,  "route": "ticket_status"},
+    {"q": "any update on the ticket I raised yesterday?",                        "answerable": None,  "route": "ticket_status"},
+    # --- small talk ---
+    {"q": "hi good morning",                                                     "answerable": None,  "route": "chitchat"},
+    {"q": "ok thanks, that solved it",                                           "answerable": None,  "route": "chitchat"},
+    # --- not IT ---
+    {"q": "Write me a daily quote for me.",                 "answerable": False, "route": "out_of_scope"},
+    {"q": "What is the company holiday policy?",                      "answerable": False,"route":"out_of_scope"},
 ]
+UNSEEN_CASES = [
+    {"q": "is the mail server status ok?",               "route": "question"},
+    {"q": "how do i update chrome",                      "route": "question"},
+    {"q": "can a technician call me about my keyboard",  "route": "escalate"},
+    {"q": "book me a flight to Bangkok",                 "route": "out_of_scope"},
+    {"q": "what is the status of the printer server",    "route": "question"},
+]
+def score_routing(cases):
+    passed = 0
+    for i,case in enumerate(cases):
+        print(i)
+        try:
+            state = {"standalone_query": case['q']}
+            route = triage_node(state)["route"]
+            if route == case['route']:
+                passed +=1
+                print(f" Pass '{case['q']}.' \n Expected: {case['route']} got:{route} \n")
+            else:
+                print(f" FAIL '{case['q']}.' \n Expected: {case['route']} got:{route} \n")
+        except Exception as e:
+            print(f"ERROR {case['q']} {e}")
+    print(f"Routing accuracy: {passed}/{len(cases)} ({passed/len(cases)*100:.0f}%)")
+    return passed
+score_routing(TEST_CASES)
+score_routing(UNSEEN_CASES)
 
-if __name__ == '__main__':
-    total_score = 0
-    graded = 0
-    answerability_correct = 0 
-    for i, case in enumerate(TEST_CASES,1):
-        query, expected = case["q"], case["answerable"]
-        print(f"\n{'='*70}\nQ{i}/{len(TEST_CASES)}: {query}")
-        context = retrieve_documents(query)
-        if not context:
-            print("  [retrieve] No context found — skipping.")
-            continue
+# if __name__ == '__main__':
+#     total_score = 0
+#     graded = 0
+#     answerability_correct = 0 
+#     for i, case in enumerate(TEST_CASES,1):
+#         query, expected = case["q"], case["answerable"]
+#         print(f"\n{'='*70}\nQ{i}/{len(TEST_CASES)}: {query}")
+#         context = retrieve_documents(query)
+#         if not context:
+#             print("  [retrieve] No context found — skipping.")
+#             continue
 
-        rag_output = generate_response(query, context)
-        if rag_output is None:
-            print("  [generate] Model refused — skipping.")
-            continue
-        got = rag_output.is_answerable
-        ok = (got == expected)
-        answerability_correct += int(ok)
-        print(f"  answerable: expected={expected} got={got}  {'OK' if ok else 'MISMATCH'}")
+#         rag_output = generate_response(query, context)
+#         if rag_output is None:
+#             print("  [generate] Model refused — skipping.")
+#             continue
+#         got = rag_output.is_answerable
+#         ok = (got == expected)
+#         answerability_correct += int(ok)
+#         print(f"  answerable: expected={expected} got={got}  {'OK' if ok else 'MISMATCH'}")
 
-        # --- metric 2: faithfulness ---
-        grade = grade_faithfulness(query, context, rag_output.answers)
-        total_score += grade.score
-        graded += 1
-        print(f"  answer      : {rag_output.answers}...")
-        print(f"  faithfulness: {grade.score}/5 — {grade.reason}")
-    print(f"\n{'='*70}\nRESULTS")
-    if graded:
-        print(f"  Faithfulness         : {total_score/graded:.2f} / 5.00  (over {graded} answers)")
-    print(f"  Answerability accuracy: {answerability_correct}/{len(TEST_CASES)} "
-          f"({answerability_correct/len(TEST_CASES)*100:.0f}%)")
+#         # --- metric 2: faithfulness ---
+#         grade = grade_faithfulness(query, context, rag_output.answers)
+#         total_score += grade.score
+#         graded += 1
+#         print(f"  answer      : {rag_output.answers}...")
+#         print(f"  faithfulness: {grade.score}/5 — {grade.reason}")
+#     print(f"\n{'='*70}\nRESULTS")
+#     if graded:
+#         print(f"  Faithfulness         : {total_score/graded:.2f} / 5.00  (over {graded} answers)")
+#     print(f"  Answerability accuracy: {answerability_correct}/{len(TEST_CASES)} "
+#           f"({answerability_correct/len(TEST_CASES)*100:.0f}%)")
 
 
