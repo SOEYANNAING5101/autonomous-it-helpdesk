@@ -1,4 +1,5 @@
 import os
+import re
 from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel,Field
@@ -57,11 +58,11 @@ def grade_faithfulness(question,context,generated_answer):
 
 TEST_CASES = [
     # --- answerable from the manual ---
-    {"q": "how do i revoke a lost smart card?",                                  "answerable": True,  "route": "question"},      
-    {"q": "How do I lock a user's wallet while they are on long leave?",         "answerable": True,  "route": "question"},     
-    {"q": "user forgot password, how to generate an authorization code",         "answerable": True,  "route": "question"},    
-    {"q": "Can a help desk officer modify system policies?",                     "answerable": True,  "route": "question"}, 
-    {"q": "Which command shows the priority of a policy?",                       "answerable": True,  "route": "question"},
+    {"q": "how do i revoke a lost smart card?",                                  "answerable": True,  "route": "question","relevant_ids": [188, 189]},      
+    {"q": "How do I lock a user's wallet while they are on long leave?",         "answerable": True,  "route": "question","relevant_ids": [240, 241]},     
+    {"q": "user forgot password, how to generate an authorization code",         "answerable": True,  "route": "question","relevant_ids": [171, 172, 173, 176, 177]},    
+    {"q": "Can a help desk officer modify system policies?",                     "answerable": True,  "route": "question","relevant_ids": [191,193]}, 
+    {"q": "Which command shows the priority of a policy?",                       "answerable": True,  "route": "question","relevant_ids": [249]},
     {"q": "I can't log in to AccessAdmin?",                       "answerable": True,  "route": "question"},
     {"q": "What is a hybrid smart card policy?",                      "answerable": True, "route":"question"},
     {"q": "What are the RFID policies?",                              "answerable": True,"route":"question"},
@@ -117,40 +118,62 @@ def score_routing(cases):
             print(f"ERROR {case['q']} {e}")
     print(f"Routing accuracy: {passed}/{len(cases)} ({passed/len(cases)*100:.0f}%)")
     return passed
-score_routing(TEST_CASES)
-score_routing(UNSEEN_CASES)
 
-# if __name__ == '__main__':
-#     total_score = 0
-#     graded = 0
-#     answerability_correct = 0 
-#     for i, case in enumerate(TEST_CASES,1):
-#         query, expected = case["q"], case["answerable"]
-#         print(f"\n{'='*70}\nQ{i}/{len(TEST_CASES)}: {query}")
-#         context = retrieve_documents(query)
-#         if not context:
-#             print("  [retrieve] No context found — skipping.")
-#             continue
+def score_search(cases):
+    labelled = [c for c in cases if c.get("relevant_ids")]
+    recalls, precisions = [],[]
+    for case in labelled:
+        context = retrieve_documents(case['q'])
+        retrieved = {int(n) for n in re.findall(r"Document: (\d+)", context or "")}
+        relevant = set(case['relevant_ids'])
+        print(case["q"])
+        print("  needed   :", sorted(relevant))
+        print("  retrieved:", sorted(retrieved))
+        found = len(relevant & retrieved)
+        recall = found/len(relevant)
+        precision = found/len(retrieved) if retrieved else 0
+        recalls.append(recall)
+        precisions.append(precision)
+        print("  missed   :", sorted(relevant - retrieved))
+        print(f"  recall {recall:.0%}   precision {precision:.0%}")
+        
+    average_recall = sum(recalls)/len(recalls)
+    average_precision = sum(precisions)/len(precisions)
+    print(f'Average recall: {average_recall:.0%}')
+    print(f'Average precision: {average_precision:.0%}')
 
-#         rag_output = generate_response(query, context)
-#         if rag_output is None:
-#             print("  [generate] Model refused — skipping.")
-#             continue
-#         got = rag_output.is_answerable
-#         ok = (got == expected)
-#         answerability_correct += int(ok)
-#         print(f"  answerable: expected={expected} got={got}  {'OK' if ok else 'MISMATCH'}")
+if __name__ == '__main__':
+    score_search(TEST_CASES)
+    # total_score = 0
+    # graded = 0
+    # answerability_correct = 0 
+    # for i, case in enumerate(TEST_CASES,1):
+    #     query, expected = case["q"], case["answerable"]
+    #     print(f"\n{'='*70}\nQ{i}/{len(TEST_CASES)}: {query}")
+    #     context = retrieve_documents(query)
+    #     if not context:
+    #         print("  [retrieve] No context found — skipping.")
+    #         continue
 
-#         # --- metric 2: faithfulness ---
-#         grade = grade_faithfulness(query, context, rag_output.answers)
-#         total_score += grade.score
-#         graded += 1
-#         print(f"  answer      : {rag_output.answers}...")
-#         print(f"  faithfulness: {grade.score}/5 — {grade.reason}")
-#     print(f"\n{'='*70}\nRESULTS")
-#     if graded:
-#         print(f"  Faithfulness         : {total_score/graded:.2f} / 5.00  (over {graded} answers)")
-#     print(f"  Answerability accuracy: {answerability_correct}/{len(TEST_CASES)} "
-#           f"({answerability_correct/len(TEST_CASES)*100:.0f}%)")
+    #     rag_output = generate_response(query, context)
+    #     if rag_output is None:
+    #         print("  [generate] Model refused — skipping.")
+    #         continue
+    #     got = rag_output.is_answerable
+    #     ok = (got == expected)
+    #     answerability_correct += int(ok)
+    #     print(f"  answerable: expected={expected} got={got}  {'OK' if ok else 'MISMATCH'}")
+
+    #     # --- metric 2: faithfulness ---
+    #     grade = grade_faithfulness(query, context, rag_output.answers)
+    #     total_score += grade.score
+    #     graded += 1
+    #     print(f"  answer      : {rag_output.answers}...")
+    #     print(f"  faithfulness: {grade.score}/5 — {grade.reason}")
+    # print(f"\n{'='*70}\nRESULTS")
+    # if graded:
+    #     print(f"  Faithfulness         : {total_score/graded:.2f} / 5.00  (over {graded} answers)")
+    # print(f"  Answerability accuracy: {answerability_correct}/{len(TEST_CASES)} "
+    #       f"({answerability_correct/len(TEST_CASES)*100:.0f}%)")
 
 
