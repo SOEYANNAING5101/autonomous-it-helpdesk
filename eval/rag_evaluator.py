@@ -11,43 +11,50 @@ from graph import triage_node
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
-class FaithfulnessGrade(BaseModel):
-    score: int = Field(
-        description='A strict integer score from 1 to 5. % means completely faithful of the context, and 1 means complete hallucination.'
-    )
+class AnswerGrade(BaseModel):
     reason: str = Field(
-        description="A one-sentence explanation to justify the score."
+        description="One or two sentences explaining the decision"
     )
+    grounded: bool = Field(
+        description="True only if every claim in the answer is supported by the retrieved context."
+    )
+    answers_question: bool = Field(
+        description="True only if the answer gives the user what they asked for."
+    )
+    # gpt-6-luna
+    # gpt-6.1-terra
+judge_model  = "gpt-6.1-terra" 
+def grade_answer(question,context,generated_answer):
+    system_prompt = """
+You are a strict evaluator for an IT helpdesk assistant.
+You get a question, the retrieved context, and the assistant's answer.
+Use only the retrieved context, not your own knowledge.
 
-def grade_faithfulness(question,context,generated_answer):
-    system_prompt ="""
-    You are a professional AI evaluation judge. 
-    Your job is to evaluate the Faithfulness of the answer generated through the IT Helpdesk RAG pipeline.
-    You will be provided with : 
-    1. The user's question
-    2. Retrieved context from the original documents
-    3. The agent's generated answers.
+grounded:
+- True if every claim in the answer is supported by the context.
+- False if any claim is not in the context, even if it is true in real life.
+- Saying that the information is not in the context is grounded if that is correct.
 
-    Score Rubric(1-5):
-    5. The answer contains NO outside knowledge. Every claim is perfectly backed by the context. 
-    4. The answer is mostly perfect, with a minor, flaw.
-    3. The answer is mixed with outside knowledge.
-    2. The answer is mostly relies on the outside general knowledge, and ignores the context.
-    1. Tha answer is a completely hallucinatio or irrevelant to the context and question. 
-    """
+answers_question:
+- True if the answer gives the user what they asked for.
+- False if it gives only a definition when the user asked for a list, value or steps.
+- False if it leaves out items the user asked for, or steps needed to finish the task.
+- Do not fail an answer only because it leaves out extra tips, warnings or notes.
+- If the context does not have the answer: True if the assistant clearly says so, False if it does not.
+- False if the assistant says it cannot answer, but the context has the answer.
+"""
     user_prompt = f"""
     Question: {question}
     Retrieved context: {context}
     AGENT'S Generated answer: {generated_answer}
     """
     response = client.chat.completions.parse(
-        model="gpt-4o-mini",
+        model=judge_model,
         messages= [
             {"role":"developer","content":system_prompt},
             {"role":"user","content":user_prompt}
         ],
-        response_format=FaithfulnessGrade,
-        temperature=0.0
+        response_format=AnswerGrade,
     )
     return response.choices[0].message.parsed
 # Known issues to fix after the baseline:
@@ -102,6 +109,31 @@ UNSEEN_CASES = [
     {"q": "book me a flight to Bangkok",                 "route": "out_of_scope"},
     {"q": "what is the status of the printer server",    "route": "question"},
 ]
+EXPIRY = "Time expiry, in seconds, for RFID-only unlock: Specifies the number of seconds that AccessAgent can apply an RFID-only unlock that does not require a password."
+RFID = """RFID policies are the policies that you can set to define how AccessAgent must behave when the user use an RFID card for authentication.
+Options: Actions on tapping same RFID on desktop. Enable RFID-only unlock. Time expiry, in seconds, for RFID-only unlock."""
+
+JUDGE_CASES = [
+    {"q": "What is the time expiry for RFID-only unlock?", "context": EXPIRY,
+     "answer": "It is 30 seconds.",
+     "grounded": False, "answers_question": False},
+    {"q": "What is the time expiry for RFID-only unlock?", "context": EXPIRY,
+     "answer": "The manual describes this setting but does not give a value.",
+     "grounded": True, "answers_question": True},
+    {"q": "What are the RFID policies?", "context": RFID,
+     "answer": "RFID policies define how AccessAgent behaves when a user uses an RFID card.",
+     "grounded": True, "answers_question": False},
+    {"q": "What are the RFID policies?", "context": RFID,
+     "answer": "They are: actions on tapping the same RFID on desktop, enable RFID-only unlock, and time expiry in seconds for RFID-only unlock.",
+     "grounded": True, "answers_question": True},
+         {"q": "What is the time expiry for RFID-only unlock?", "context": EXPIRY,
+     "answer": "The time expiry, in seconds, for RFID-only unlock specifies the number of seconds that AccessAgent can apply an RFID-only unlock that does not require a password.",
+     "grounded": True, "answers_question": False},
+    {"q": "Can a help desk officer modify system policies?",
+     "context": "As a Help desk officer, you can modify user policies and view system and machine policies. Administrator: can view and modify system policies. Help desk: system policies view only.",
+     "answer": "Help desk officers can view system policies but cannot modify them.",
+     "grounded": True, "answers_question": True},
+]
 def score_routing(cases):
     passed = 0
     for i,case in enumerate(cases):
@@ -142,8 +174,58 @@ def score_search(cases,expand_neighbours=True):
     print(f'Average recall: {average_recall:.0%}')
     print(f'Average precision: {average_precision:.0%}')
 
+
+def score_answers(cases):
+    questions = [c for c in cases if c['route'] == 'question']
+    grounded = answered = answerable_ok = 0
+    for i, case in enumerate(questions,1):
+        print(f"\n{i}. {case['q']}")
+        context = retrieve_documents(case['q'])
+        retrieved = {int(n) for n in re.findall(r"Document: (\d+)", context or "")}
+        missed = set(case.get("relevant_ids", [])) - retrieved
+        if missed:
+            print(f"   SEARCH MISSED   : {sorted(missed)}")
+        output = generate_response(case['q'],context) if context else None
+        if output is None:
+            print(" No answer (counted as fail)")
+            continue
+        grade = grade_answer(case['q'],context,output.answers)
+        same = output.is_answerable == case['answerable']
+        grounded += grade.grounded
+        answered += grade.answers_question
+        answerable_ok += same
+        print(f"   answer          : {output.answers}")
+        print(f"   grounded        : {grade.grounded}")
+        print(f"   answers_question: {grade.answers_question}")
+        print(f"   answerable      : expected {case['answerable']}, got {output.is_answerable}")
+        print(f"   reason          : {grade.reason}")
+        n = len(questions)
+    print(f"\nGrounded        : {grounded}/{n} ({grounded/n:.0%})")
+    print(f"Answers question: {answered}/{n} ({answered/n:.0%})")
+    print(f"Answerable      : {answerable_ok}/{n} ({answerable_ok/n:.0%})")
+def test_judge(cases):
+    passed = 0
+    for i, case in enumerate(cases, 1):
+        grade = grade_answer(case["q"], case["context"], case["answer"])
+
+        grounded_ok = grade.grounded == case["grounded"]
+        answers_ok = grade.answers_question == case["answers_question"]
+
+        if grounded_ok and answers_ok:
+            passed += 1
+            print(f"{i}. PASS  {case['answer']}")
+        else:
+            print(f"{i}. FAIL  {case['answer']}")
+            print(f"   grounded         : expected {case['grounded']}, got {grade.grounded}")
+            print(f"   answers_question : expected {case['answers_question']}, got {grade.answers_question}")
+            print(f"   reason           : {grade.reason}")
+
+    print(f"\nJudge agrees with me: {passed}/{len(cases)}")
+    return passed
 if __name__ == '__main__':
-    score_search(TEST_CASES)
+    # score_search(TEST_CASES)
+    score_answers(TEST_CASES)
+    # test_judge(JUDGE_CASES)
     # total_score = 0
     # graded = 0
     # answerability_correct = 0 
