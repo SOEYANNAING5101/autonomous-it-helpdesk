@@ -58,21 +58,21 @@ def grade_faithfulness(question,context,generated_answer):
 
 TEST_CASES = [
     # --- answerable from the manual ---
-    {"q": "how do i revoke a lost smart card?",                                  "answerable": True,  "route": "question","relevant_ids": [188, 189]},      
-    {"q": "How do I lock a user's wallet while they are on long leave?",         "answerable": True,  "route": "question","relevant_ids": [240, 241]},     
+    {"q": "how do i revoke a lost smart card?",                                  "answerable": True,  "route": "question","relevant_ids": [189]},      
+    {"q": "How do I lock a user's wallet while they are on long leave?",         "answerable": True,  "route": "question","relevant_ids": [241]},     
     {"q": "user forgot password, how to generate an authorization code",         "answerable": True,  "route": "question","relevant_ids": [171, 172, 173, 176, 177]},    
     {"q": "Can a help desk officer modify system policies?",                     "answerable": True,  "route": "question","relevant_ids": [191,193]}, 
     {"q": "Which command shows the priority of a policy?",                       "answerable": True,  "route": "question","relevant_ids": [249]},
-    {"q": "I can't log in to AccessAdmin?",                       "answerable": True,  "route": "question"},
-    {"q": "What is a hybrid smart card policy?",                      "answerable": True, "route":"question"},
-    {"q": "What are the RFID policies?",                              "answerable": True,"route":"question"},
-    {"q": "How do I enable ActiveCode for the user?",                 "answerable": True,"route":"question"},
-    {"q": "How do I delete ActiveCode for users?",                    "answerable": True,"route":"question"},
-    {"q": "How do I log in to AccessAdmin?",                          "answerable": True,"route":"question"},
-    {"q": "How do I lock the ActiveCode-enabled authentication service for a user?", "answerable": True,"route":"question"},
-    {"q": "What is the IMS Server status?",                           "answerable": True,"route":"question"},
-    {"q": "What is the difference between RFID policies and hybrid smart card policies?", "answerable": True,"route":"question"},
-    {"q": "What is the time expiry for RFID-only unlock?",            "answerable": True,"route":"question"},
+    {"q": "How do I enable ActiveCode for the user?",                 "answerable": True,"route":"question","relevant_ids": [179,180]},
+    {"q": "How do I delete ActiveCode for users?",                    "answerable": True,"route":"question","relevant_ids": [186,187]},
+    {"q": "How do I lock the ActiveCode-enabled authentication service for a user?", "answerable": True,"route":"question","relevant_ids": [183,184]},
+    {"q": "What is a hybrid smart card policy?",                      "answerable": True, "route":"question","relevant_ids": [134]},
+    {"q": "What are the RFID policies?",                              "answerable": True,"route":"question","relevant_ids": [147, 149, 150, 153, 154, 155, 156, 157]},
+    {"q": "What is the time expiry for RFID-only unlock?",            "answerable": False,"route":"question","relevant_ids": [154]},
+    {"q": "What is the difference between RFID policies and hybrid smart card policies?", "answerable": True,"route":"question","relevant_ids": [147,134]},
+    {"q": "I can't log in to AccessAdmin?",                       "answerable": False,  "route": "question"},
+    {"q": "How do I log in to AccessAdmin?",                          "answerable": True,"route":"question","relevant_ids":[108,109]},
+    {"q": "What is the IMS Server status?",                           "answerable": False,"route":"question","relevant_ids":[111]},  
     # --- IT, but not in the manual ---
     {"q": "How do I connect my laptop to the office wifi?",                      "answerable": False, "route": "question"},
     {"q": "How do I install Microsoft Office on my laptop?",          "answerable": False,"route":"question"},
@@ -119,11 +119,11 @@ def score_routing(cases):
     print(f"Routing accuracy: {passed}/{len(cases)} ({passed/len(cases)*100:.0f}%)")
     return passed
 
-def score_search(cases):
+def score_search(cases,expand_neighbours=True):
     labelled = [c for c in cases if c.get("relevant_ids")]
     recalls, precisions = [],[]
     for case in labelled:
-        context = retrieve_documents(case['q'])
+        context = retrieve_documents(case['q'],expand_neighbours=expand_neighbours)
         retrieved = {int(n) for n in re.findall(r"Document: (\d+)", context or "")}
         relevant = set(case['relevant_ids'])
         print(case["q"])
