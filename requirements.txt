@@ -10,3 +10,5 @@ langchain-text-splitters
 llama-cloud
 langgraph-checkpoint-postgres
 psycopg[binary]
+ragas
+pyarrow<24
