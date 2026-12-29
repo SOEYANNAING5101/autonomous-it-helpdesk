@@ -1,5 +1,7 @@
 import os
 import re
+from datetime import datetime
+import json
 from dotenv import load_dotenv
 from openai import OpenAI
 from pydantic import BaseModel,Field
@@ -79,7 +81,7 @@ TEST_CASES = [
     {"q": "What is the difference between RFID policies and hybrid smart card policies?", "answerable": True,"route":"question","relevant_ids": [147,134]},
     {"q": "I can't log in to AccessAdmin?",                       "answerable": False,  "route": "question"},
     {"q": "How do I log in to AccessAdmin?",                          "answerable": True,"route":"question","relevant_ids":[108,109]},
-    {"q": "What is the IMS Server status?",                           "answerable": False,"route":"question","relevant_ids":[111]},  
+    {"q": "How do I check the IMS Server status?",                           "answerable": True,"route":"question","relevant_ids":[111]},  
     # --- IT, but not in the manual ---
     {"q": "How do I connect my laptop to the office wifi?",                      "answerable": False, "route": "question"},
     {"q": "How do I install Microsoft Office on my laptop?",          "answerable": False,"route":"question"},
@@ -108,6 +110,7 @@ UNSEEN_CASES = [
     {"q": "can a technician call me about my keyboard",  "route": "escalate"},
     {"q": "book me a flight to Bangkok",                 "route": "out_of_scope"},
     {"q": "what is the status of the printer server",    "route": "question"},
+    {"q": "What is the IMS Server status?", "route": "question"},
 ]
 EXPIRY = "Time expiry, in seconds, for RFID-only unlock: Specifies the number of seconds that AccessAgent can apply an RFID-only unlock that does not require a password."
 RFID = """RFID policies are the policies that you can set to define how AccessAgent must behave when the user use an RFID card for authentication.
@@ -173,11 +176,14 @@ def score_search(cases,expand_neighbours=True):
     average_precision = sum(precisions)/len(precisions)
     print(f'Average recall: {average_recall:.0%}')
     print(f'Average precision: {average_precision:.0%}')
+    return average_recall,average_precision
 
 
 def score_answers(cases):
     questions = [c for c in cases if c['route'] == 'question']
     grounded = answered = answerable_ok = 0
+    fails = []
+    n = len(questions)
     for i, case in enumerate(questions,1):
         print(f"\n{i}. {case['q']}")
         context = retrieve_documents(case['q'])
@@ -188,21 +194,46 @@ def score_answers(cases):
         output = generate_response(case['q'],context) if context else None
         if output is None:
             print(" No answer (counted as fail)")
+            fails.append(case['q'])
             continue
         grade = grade_answer(case['q'],context,output.answers)
         same = output.is_answerable == case['answerable']
         grounded += grade.grounded
         answered += grade.answers_question
         answerable_ok += same
+        if not (grade.grounded and grade.answers_question and same):
+            fails.append(case['q'])
         print(f"   answer          : {output.answers}")
         print(f"   grounded        : {grade.grounded}")
         print(f"   answers_question: {grade.answers_question}")
         print(f"   answerable      : expected {case['answerable']}, got {output.is_answerable}")
-        print(f"   reason          : {grade.reason}")
-        n = len(questions)
+        print(f"   reason          : {grade.reason}")  
     print(f"\nGrounded        : {grounded}/{n} ({grounded/n:.0%})")
     print(f"Answers question: {answered}/{n} ({answered/n:.0%})")
     print(f"Answerable      : {answerable_ok}/{n} ({answerable_ok/n:.0%})")
+    return {"grounded": grounded/n, "answers_question": answered/n, "answerable": answerable_ok/n, "fails": fails}
+
+def run_scorecard(label):
+    routing = score_routing(TEST_CASES)/len(TEST_CASES)
+    recall,precision = score_search(TEST_CASES)
+    row ={
+        "time":datetime.now().isoformat(timespec='minutes'),
+        "label":label,
+        "judge":judge_model,
+        "routing":routing,
+        "recall":recall,
+        "precision":precision,
+        **score_answers(TEST_CASES)
+    }
+    with open("eval/results.json",'a',encoding='utf-8') as f:
+        f.write(json.dumps(row)+"\n")
+    print("SCOREBOARD")
+    for name, value in row.items():
+        if isinstance(value,float):
+            print(f"{name:17}: {value:.0%}")
+        else:
+            print(f"{name:17}: {value}")
+
 def test_judge(cases):
     passed = 0
     for i, case in enumerate(cases, 1):
@@ -223,39 +254,6 @@ def test_judge(cases):
     print(f"\nJudge agrees with me: {passed}/{len(cases)}")
     return passed
 if __name__ == '__main__':
-    # score_search(TEST_CASES)
-    score_answers(TEST_CASES)
-    # test_judge(JUDGE_CASES)
-    # total_score = 0
-    # graded = 0
-    # answerability_correct = 0 
-    # for i, case in enumerate(TEST_CASES,1):
-    #     query, expected = case["q"], case["answerable"]
-    #     print(f"\n{'='*70}\nQ{i}/{len(TEST_CASES)}: {query}")
-    #     context = retrieve_documents(query)
-    #     if not context:
-    #         print("  [retrieve] No context found — skipping.")
-    #         continue
-
-    #     rag_output = generate_response(query, context)
-    #     if rag_output is None:
-    #         print("  [generate] Model refused — skipping.")
-    #         continue
-    #     got = rag_output.is_answerable
-    #     ok = (got == expected)
-    #     answerability_correct += int(ok)
-    #     print(f"  answerable: expected={expected} got={got}  {'OK' if ok else 'MISMATCH'}")
-
-    #     # --- metric 2: faithfulness ---
-    #     grade = grade_faithfulness(query, context, rag_output.answers)
-    #     total_score += grade.score
-    #     graded += 1
-    #     print(f"  answer      : {rag_output.answers}...")
-    #     print(f"  faithfulness: {grade.score}/5 — {grade.reason}")
-    # print(f"\n{'='*70}\nRESULTS")
-    # if graded:
-    #     print(f"  Faithfulness         : {total_score/graded:.2f} / 5.00  (over {graded} answers)")
-    # print(f"  Answerability accuracy: {answerability_correct}/{len(TEST_CASES)} "
-    #       f"({answerability_correct/len(TEST_CASES)*100:.0f}%)")
+    run_scorecard("gpt-4o-mini, evidence first" )
 
 

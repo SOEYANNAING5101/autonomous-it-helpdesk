@@ -9,14 +9,20 @@ client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
 # Pydantic
 class HelpDeskResponse(BaseModel):
+    user_wants: str = Field(
+        description="What the user wants, in a few words: a definition, list, value, steps, current state, or a fix for a problem."
+    )
+    evidence: str = Field(
+        description="The exact words from the context that give what the user wants. Write NOT FOUND if the context only mentions the topic."
+    )
+    is_answerable: bool = Field(
+        description="False if evidence is NOT FOUND. Otherwise True."
+    )
     answers: str = Field(
-        description="The detailed resolution to the user's issue based exclusivley on the context"
+        description="The answer, based only on the context. If is_answerable is False, first say what the documents do not provide, then share any related information they do contain."
     )
     cited_chunk_ids: list[int] = Field(
         description="A list of the exact document IDs (e.g. 47, 55, 76, etc) from full context"
-    )
-    is_answerable: bool = Field(
-        description="True if the answer is included in the context. False if the answer is not found in the context."
     )
 
 
@@ -26,9 +32,12 @@ def generate_response(user_query,full_context):
                 
                 CRITICAL RULES:
                 1. DO NOT use your outside knowledge, general IT knowledge, or memory.
-                2. If the context mentions the user's topic but does not fully define or solve it, explain exactly what the context says and stop. Do not fill in the blanks.
+                2. First decide what the user wants: a definition, a list, a value, steps, or the current state of something. Give exactly that.
+                    - List: name every item in the context.
+                    - Steps: give every step in order. If there are different cases, make clear which steps apply to each.
+                    - Value or current state: if the context does not give it, say so first. Then explain what the context does say, such as how to check it.
                 3. Do not invent features, security concepts, or steps that are not explicitly written in the source text.
-                4. If the context does not contained in the context, you must set 'is_answerable' to False, and 'True' if the correrct answer is found in the context.
+                4. Set is_answerable to True only if the context contains what the user asked for. Set it to False if the context only mentions the topic.
                 """
     user_prompt = f"Context documents: {full_context}\n User Issue: {user_query}"
     response = client.chat.completions.parse(
