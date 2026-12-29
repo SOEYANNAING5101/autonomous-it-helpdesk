@@ -1,12 +1,14 @@
 import json
 from datetime import datetime, timezone
 from pathlib import Path
+from config import CHAT_MODEL
 
 LOG_PATH = Path("logs/turns.json")
 LOG_PATH.parent.mkdir(parents=True, exist_ok=True)
 
 PRICING = {
     "gpt-4o-mini":            {"in": 0.150, "out": 0.600},
+    "gpt-6-luna":             {"in": 0.100, "out": 0.500},
     "text-embedding-3-small": {"in": 0.020, "out": 0.000},
 }
 
@@ -17,7 +19,7 @@ def reset_turn():
 reset_turn()
 
 
-def track(response, model="gpt-4o-mini"):
+def track(response, model=CHAT_MODEL):
     usage = getattr(response,"usage",None)
     if usage is not None:
         p = getattr(usage,'prompt_tokens',0) or 0

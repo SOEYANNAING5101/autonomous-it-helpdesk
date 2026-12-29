@@ -4,6 +4,7 @@ from openai import OpenAI
 from pydantic import BaseModel,Field
 from dotenv import load_dotenv
 from monitoring import track
+from config import CHAT_MODEL
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
 
@@ -41,7 +42,7 @@ def generate_response(user_query,full_context):
                 """
     user_prompt = f"Context documents: {full_context}\n User Issue: {user_query}"
     response = client.chat.completions.parse(
-         model='gpt-4o-mini',
+         model=CHAT_MODEL,
         messages=[
             {"role":"developer","content":system_prompt},
             {"role":"user","content":user_prompt}
@@ -73,7 +74,7 @@ def rewrite_query(chat_history:list,latest_query:str)->str:
     Latest message: {latest_query}
     Standalone message:"""
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         messages=[{"role":"user","content":prompt}],
         temperature=0.0
     )

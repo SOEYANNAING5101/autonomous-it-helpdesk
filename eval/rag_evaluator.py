@@ -23,8 +23,8 @@ class AnswerGrade(BaseModel):
     answers_question: bool = Field(
         description="True only if the answer gives the user what they asked for."
     )
-    # gpt-6-luna
-    # gpt-6.1-terra
+# gpt-6-luna
+# gpt-6.1-terra
 judge_model  = "gpt-6.1-terra" 
 def grade_answer(question,context,generated_answer):
     system_prompt = """
@@ -129,7 +129,7 @@ JUDGE_CASES = [
     {"q": "What are the RFID policies?", "context": RFID,
      "answer": "They are: actions on tapping the same RFID on desktop, enable RFID-only unlock, and time expiry in seconds for RFID-only unlock.",
      "grounded": True, "answers_question": True},
-         {"q": "What is the time expiry for RFID-only unlock?", "context": EXPIRY,
+    {"q": "What is the time expiry for RFID-only unlock?", "context": EXPIRY,
      "answer": "The time expiry, in seconds, for RFID-only unlock specifies the number of seconds that AccessAgent can apply an RFID-only unlock that does not require a password.",
      "grounded": True, "answers_question": False},
     {"q": "Can a help desk officer modify system policies?",

@@ -8,6 +8,7 @@ from ingestion.database import get_conn
 from pydantic import BaseModel,Field
 from pydantic import ValidationError
 from monitoring import track
+from config import CHAT_MODEL
 
 load_dotenv()
 client =OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
@@ -81,7 +82,7 @@ def escalate_ticket_data(escalation_history:list)->ITSupportTicket:
     Never invent a name or contact.
     """
     response = client.chat.completions.parse(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         messages=[
             {"role":"developer","content":system_prompt},
             {"role":"user","content":history_text}

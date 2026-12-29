@@ -20,6 +20,7 @@ from agent.triage_agent import (
     ITSupportTicket,
 )
 from monitoring import track
+from config import CHAT_MODEL
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -82,7 +83,7 @@ def rewrite_node(state:State):
 
 def triage_node(state:State):
     response = client.chat.completions.parse(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         messages=[
             {"role":"developer","content":"You are an IT helpdesk triage router. Classify the user's message."},
             {"role":"user","content":state['standalone_query']}
@@ -107,7 +108,7 @@ def generate_node(state:State):
 
 def check_status_node(state: State):
     response = client.chat.completions.parse(
-        model='gpt-4o-mini',
+        model=CHAT_MODEL,
          messages=[
             {"role": "developer", "content": "Extract the ticket number from the user's message. Empty string if none."},
             {"role": "user", "content": state["standalone_query"]}
@@ -153,7 +154,7 @@ Keep it under 30 words."""
 
 def chitchat_node(state: State):
     response = client.chat.completions.create(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         messages=[
             {"role": "developer", "content": CHITCHAT_SYSTEM},
             {"role": "user", "content": state["standalone_query"]},
