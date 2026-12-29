@@ -254,6 +254,6 @@ def test_judge(cases):
     print(f"\nJudge agrees with me: {passed}/{len(cases)}")
     return passed
 if __name__ == '__main__':
-    run_scorecard("gpt-4o-mini, evidence first" )
+    run_scorecard("gpt-6-luna, answer effort low, evidence first")
 
 

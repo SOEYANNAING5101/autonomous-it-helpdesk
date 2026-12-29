@@ -3,6 +3,7 @@ import os
 from openai import OpenAI
 from dotenv import load_dotenv
 from pathlib import Path
+from config import CHAT_MODEL
 
 load_dotenv()
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -30,7 +31,7 @@ for chunk in chunks:
     user_prompt = f"Document selection: {chunk['section']}\n Raw test: {chunk['content']}\n\n Write a 1-sentence summary of this text."
 
     response = client.responses.create(
-        model="gpt-4o-mini",
+        model=CHAT_MODEL,
         instructions=system_prompt,
         input=user_prompt
     )
@@ -56,3 +57,4 @@ with open(OUTPUT_JSON,'w',encoding='utf-8')as f:
 print(f"Enrichment complete! Saved to {OUTPUT_JSON}")
 
 
+# command : python -m pipeline.enricher

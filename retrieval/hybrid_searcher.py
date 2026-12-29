@@ -5,7 +5,7 @@ from openai import OpenAI
 import numpy as np
 from ingestion.database import get_conn, bm25index,documents_dict,corpus_ids
 from monitoring import track
-from config import CHAT_MODEL
+from config import CHAT_SETTINGS
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
@@ -17,7 +17,7 @@ def expand_query(user_query):
     Output a comma-separated list of keywords.
     """
     response = client.chat.completions.create(
-        model=CHAT_MODEL,
+        **CHAT_SETTINGS,
         messages=[
             {"role":"developer","content":system_instruction},
             {"role":"user","content":user_query}
