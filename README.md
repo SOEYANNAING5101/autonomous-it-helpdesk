@@ -168,7 +168,8 @@ Search is scored on 14 questions and answers on 20.
 - The test set is small and uses one manual, and scores move a little between runs.
 - Vague questions such as "card not working" still need a clarifying question.
 
-### Performance Measured with GPT-4o mini, before the move to GPT-6 Luna.
+### Performance
+Measured with GPT-4o mini, before the move to GPT-6 Luna.
 
 Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 `summarize_logs.py`). Measured over a 19-turn session covering all five routes:
@@ -205,7 +206,6 @@ Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 - **Cost is dominated by retrieval**, which carries about 13 document chunks into the
   generation prompt. At ~$0.0002 per turn, a 1,000-turn day costs about $0.20.
 
-**The two mismatches were informative, not defects:**
 
 - *"How do I fix error 804?"* : the manual **cross-references** a separate Error Message
   Reference Guide rather than containing the fix, so the agent correctly reported it
@@ -228,7 +228,8 @@ it-helpdesk-agent/
 ├── pipeline/             # offline ingestion: parse → chunk → enrich → embed → load
 ├── retrieval/            # hybrid search: expansion, vector + BM25, RRF, neighbours
 ├── agent/                # grounded generation, query rewriting, ticket operations
-├── eval/                 # LLM-as-judge faithfulness + answerability harness
+├── config.py             # model name and settings, in one place
+├── eval/                 # routing, search and answer tests, run together or alone
 └── ingestion/            # runtime DB connection and BM25 index loading
 ```
 
@@ -284,7 +285,7 @@ Run:
 
 ```bash
 python app.py                      # the agent
-python -m eval.rag_evaluator       # routing, search and answer score
+python -m eval.run      # routing, search and answer score
 ```
 
 ---
@@ -299,15 +300,13 @@ Honest list of what would be needed for production:
   user, so this means reading the id from the auth token instead
 - **Clarifying questions** for vague queries instead of escalating straight to a ticket
 - **Alerting** on top of the existing logging — thresholds on latency, cost and error rate
-- **Retrieval metrics** — context precision/recall alongside faithfulness
 - **Chunking experiments** — 256 characters chunks split procedures: without neighbouring chunks, recall fell from 100% to 82% on 5 questions. 512 with a larger overlap is worth testing. 
 - **Session ownership**: anyone with a session ID can open that conversation; production
   needs a check that the session belongs to the signed-in user
 - **Guardrails** — tests for prompt injection, including instructions hidden in documents
 - **API and deployment** — it currently runs only from the command line
 - **Retention and deletion** — stored profiles need a TTL and a "forget me" path
-- **More tests** — follow-up questions, ticket details and prompt injection are not tested yet
-- **Follow-up questions** — the rewrite step sometimes adds details the user didn't say, and it has no test yet
+- **More tests** — follow-up questions and ticket details have no tests yet. The rewrite step sometimes adds details the user didn't say
 
 ---
 
