@@ -148,15 +148,27 @@ aggregates it into per-route latency and cost.
 
 ## Evaluation
 
-An LLM-as-judge harness (`eval/rag_evaluator.py`) scores the pipeline over 14 questions —
-11 in-scope, 3 deliberately outside the manual — on two axes:
+I test the agent with 31 labelled questions. Each part is scored separately.
 
-| Metric | Result |
+| What I measure | Score (3 runs) |
 |---|---|
-| **Faithfulness** (is every claim backed by retrieved context, 1–5) | **4.93 / 5.00** |
-| **Answerability accuracy** (did the guard correctly judge what it can answer) | **12 / 14 (86%)** |
+| Routing | 97% |
+| Search recall | 96–99% |
+| Grounded in the manual | 95–100% |
+| Answers the question | 95–100% |
 
-### Performance
+Search is scored on 14 questions and answers on 20.
+
+### What I learned
+- **Neighbouring chunks:** without them, recall fell from 100% to 82% on 5 questions, so I kept them.
+- **Testing the judge:** I checked it against 6 answers I labelled myself, because a wrong judge gives wrong scores.
+- **Ragas:** faithfulness matched my 6 labels, but answer relevancy scored some bad answers highly, so I kept my own check.
+
+### Limits
+- The test set is small and uses one manual, and scores move a little between runs.
+- Vague questions such as "card not working" still need a clarifying question.
+
+### Performance Measured with GPT-4o mini, before the move to GPT-6 Luna.
 
 Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 `summarize_logs.py`). Measured over a 19-turn session covering all five routes:
@@ -190,7 +202,7 @@ Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
   the human typing a name, contact and approval. Its *system* time is lower than
   `question`'s, since it does no retrieval. Splitting system time from wall-clock time
   is a known gap in the instrumentation.
-- **Cost is dominated by retrieval**, which carries 3–5 document chunks into the
+- **Cost is dominated by retrieval**, which carries about 13 document chunks into the
   generation prompt. At ~$0.0002 per turn, a 1,000-turn day costs about $0.20.
 
 **The two mismatches were informative, not defects:**
@@ -264,7 +276,7 @@ Build the knowledge base (place your own PDF in `data/raw_pdfs/` first):
 ```bash
 python pipeline/parse_pdf.py     # parse PDF → markdown
 python pipeline/chunker.py         # markdown → chunks
-python pipeline/enricher.py        # add summaries, questions, entities
+python -m pipeline.enricher        # add summaries, questions, entities
 python pipeline/cloud_ingest.py    # embed → load into pgvector
 ```
 
@@ -272,7 +284,7 @@ Run:
 
 ```bash
 python app.py                      # the agent
-python -m eval.rag_evaluator       # the evaluation harness
+python -m eval.rag_evaluator       # routing, search and answer score
 ```
 
 ---
@@ -288,15 +300,18 @@ Honest list of what would be needed for production:
 - **Clarifying questions** for vague queries instead of escalating straight to a ticket
 - **Alerting** on top of the existing logging — thresholds on latency, cost and error rate
 - **Retrieval metrics** — context precision/recall alongside faithfulness
-- **Chunking experiments** — 256 characters fragments procedures; 512 with larger overlap
-  is worth evaluating against the harness
-- **Retention and deletion** — stored profiles need a TTL and a "forget me" path
+- **Chunking experiments** — 256 characters chunks split procedures: without neighbouring chunks, recall fell from 100% to 82% on 5 questions. 512 with a larger overlap is worth testing. 
 - **Session ownership**: anyone with a session ID can open that conversation; production
   needs a check that the session belongs to the signed-in user
+- **Guardrails** — tests for prompt injection, including instructions hidden in documents
+- **API and deployment** — it currently runs only from the command line
+- **Retention and deletion** — stored profiles need a TTL and a "forget me" path
+- **More tests** — follow-up questions, ticket details and prompt injection are not tested yet
+- **Follow-up questions** — the rewrite step sometimes adds details the user didn't say, and it has no test yet
 
 ---
 
 ## Stack
 
-Python · LangGraph · OpenAI (GPT-4o-mini, text-embedding-3-small) · PostgreSQL + pgvector ·
-rank-bm25 · Pydantic · LlamaParse
+Python · LangGraph · OpenAI (GPT-6 Luna, text-embedding-3-small) · PostgreSQL + pgvector ·
+rank-bm25 · Pydantic · LlamaParse · Ragas
