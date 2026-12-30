@@ -46,7 +46,8 @@ def expand_with_neighbours(winning_ids):
         wanted.update([doc_id - 1, doc_id, doc_id + 1])
     return sorted(i for i in wanted if i in documents_dict)
 
-def retrieve_documents(user_query,top_k=5,expand_neighbours=True):
+# testing with top_k 8 
+def retrieve_documents(user_query,top_k=8,expand_neighbours=True):
     # expanded_query = expand_query(user_query)
     expanded_query = user_query
     response = client.embeddings.create(
