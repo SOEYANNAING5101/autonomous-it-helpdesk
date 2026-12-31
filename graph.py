@@ -58,14 +58,15 @@ class State(TypedDict):
 class TriageDecision(BaseModel):
     route: Literal["question", "ticket_status", "escalate", "chitchat", "out_of_scope"] = Field(
         description=(
-            "'question': an IT support matter including systems, software, hardware, access, accounts, "
-            "errors, policies and installing or using software, device or account, including personal ones. INCLUDES short topic phrases with no verb, like 'RFID policies' "
+            "Choose by what the user wants done, not by the reason or situation they mention. "
+            "question': an IT support matter including systems, software, hardware, access, accounts, "
+            "errors, IT and security policies, and installing or using software, device or account, including personal ones. INCLUDES short topic phrases with no verb, like 'RFID policies' "
             "or 'error 804'. Choose this for any IT topic, whether or not it seems documented. "
             "'ticket_status': asks about the status of an existing support ticket only. The status of a server or system is a question. "
             "'escalate': asks to open or raise a new support ticket, or ask for a person from IT to contact, visit or help them, even without mentioning a ticket. "
             "'chitchat': greetings, thanks, or simple small talk. "
             "'out_of_scope': a request outside IT support including writing, coding, general knowledge, "
-            "non IT personal tasks, asking the assistant to build or create something, "
+            "non IT personal tasks, asking for information about HR, pay or facilities,, asking the assistant to build or create something, "
             "or questions about the assistant itself or the conversation (e.g. 'how many questions have I asked')."
         )
     )
