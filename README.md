@@ -80,7 +80,6 @@ the original content is shown to the model — the enrichment exists purely to i
 
 | Step | What happens |
 |---|---|
-| **Expand** | an LLM adds technical synonyms to the user's query |
 | **Search** | dense (pgvector/HNSW) and sparse (BM25) search run over the same corpus |
 | **Fuse** | Reciprocal Rank Fusion merges the two rankings into one |
 | **Widen** | neighbouring chunks are pulled in and ordered by document position |
@@ -93,9 +92,7 @@ the original content is shown to the model — the enrichment exists purely to i
 
 **Hybrid retrieval.** Dense vector search (`text-embedding-3-small`, pgvector + HNSW) runs
 alongside BM25 keyword search. The two rankings are merged with **Reciprocal Rank Fusion**,
-so a chunk ranking well on *either* signal surfaces. The query is first expanded with
-technical synonyms by an LLM to close the vocabulary gap between how users phrase problems
-and how manuals phrase solutions.
+so a chunk ranking well on *either* signal surfaces.
 
 **Neighbour expansion.** Fixed-size chunking splits multi-step procedures, so a hit can
 begin at "step 4". After fusion, the adjacent chunks of each hit are pulled in and ordered
@@ -123,7 +120,7 @@ agent stops re-asking for name and contact.
 
 **Deterministic code vs. the model.** Retrieval, RRF scoring, routing logic and every
 database query are plain code, correctness there must be guaranteed. The model is used
-only for language tasks: intent classification, query rewriting and expansion, answer
+only for language tasks: intent classification, query rewriting, answer
 generation, and field extraction. Committing a ticket requires a human.
 
 **Guard (online) vs. evaluation (offline).** The same judge idea is used twice, in
@@ -136,7 +133,7 @@ urgency, email/phone format). Missing required fields are **collected by asking 
 with each entry re-validated — never guessed, never left blank, never a dead end.
 
 **Scope enforced at the router.** Out-of-scope requests return a **fixed string with no LLM
-call**, so the refusal cannot be prompt-injected regardless of input.
+call**, so an injection can't change the refusal text. The router is still a model, so it can pick the wrong route.
 
 **Observability.** Every turn is logged to `logs/turns.json` with its route, outcome,
 latency, LLM call count, token usage and computed cost. A module-level accumulator
@@ -148,28 +145,48 @@ aggregates it into per-route latency and cost.
 
 ## Evaluation
 
-I test the agent with 31 labelled questions. Each part is scored separately.
+I test the agent with 43 labelled questions. One command runs everything and saves the
+scores to `eval/results.json`:
 
-| What I measure | Score (3 runs) |
-|---|---|
-| Routing | 97% |
-| Search recall | 96–99% |
-| Grounded in the manual | 95–100% |
-| Answers the question | 95–100% |
+| Test | Questions | Run it alone |
+|---|---|---|
+| Routing | 43 | `python -m eval.routing` |
+| Search | 23 | `python -m eval.search` |
+| Answers | 30 | `python -m eval.answers` |
+| **All of them** | | `python -m eval.run` |
 
-Search is scored on 14 questions and answers on 20.
+| Score | Before | After |
+|---|---|---|
+| Routing | 98% | **100%** |
+| Search recall | 85% | **98%** |
+| Search precision | 15% | 13% |
+| Grounded in the manual | 93% | **97%** |
+| Answers the question | 93% | 93% |
+| `is_answerable` is correct | 83% | **97%** |
+| Ragas faithfulness | 98% | 94% |
+
+### What I changed
+- **Removed query expansion.** An LLM added keywords to every search, but recall moved between
+  85% and 91% from run to run. Without it, recall was 94% in both runs, with one less LLM call.
+- **Raised `top_k` from 5 to 8.** Recall went from 94% to 98%. Precision fell a little, but the
+  answers did not get worse.
+- **Made the router choose by the action.** HR questions are now out of scope, while "lock a
+  wallet while the user is on leave" is still an IT question.
 
 ### What I learned
 - **Neighbouring chunks:** without them, recall fell from 100% to 82% on 5 questions, so I kept them.
-- **Testing the judge:** I checked it against 6 answers I labelled myself, because a wrong judge gives wrong scores.
-- **Ragas:** faithfulness matched my 6 labels, but answer relevancy scored some bad answers highly, so I kept my own check.
+- **Testing the judge:** I check it against 6 answers I labelled myself, because a wrong judge gives wrong scores.
+- **Ragas:** faithfulness stays close to my own judge. Answer relevancy scored some bad answers
+  highly, because it rewards staying on topic, so I only record it.
 
 ### Limits
-- The test set is small and uses one manual, and scores move a little between runs.
+- The test set is small, uses one manual, and was also used to tune the agent, so new
+  questions may score lower. One question is about 3% of the answer scores.
+- One step of "Setting policy priorities" can't be found, because identical chunks are stored only once.
 - Vague questions such as "card not working" still need a clarifying question.
 
 ### Performance
-Measured with GPT-4o mini, before the move to GPT-6 Luna.
+Measured with GPT-4o mini, before the move to GPT-6 Luna and before query expansion was removed.
 
 Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 `summarize_logs.py`). Measured over a 19-turn session covering all five routes:
@@ -198,24 +215,13 @@ Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
   call is the obvious optimisation.
 - **`out_of_scope` is the cheapest and fastest route** — the refusal is a fixed string
   with no generation, so only rewrite and triage run. It was made deterministic so it
-  can't be prompt-injected; it turns out that's also the cheapest path in the system.
+  can't have its text changed by an injection; it turns out that's also the cheapest path in the system.
 - **`escalate` latency is misleading** — the timer wraps the whole turn, so it includes
   the human typing a name, contact and approval. Its *system* time is lower than
   `question`'s, since it does no retrieval. Splitting system time from wall-clock time
   is a known gap in the instrumentation.
 - **Cost is dominated by retrieval**, which carries about 13 document chunks into the
   generation prompt. At ~$0.0002 per turn, a 1,000-turn day costs about $0.20.
-
-
-- *"How do I fix error 804?"* : the manual **cross-references** a separate Error Message
-  Reference Guide rather than containing the fix, so the agent correctly reported it
-  couldn't answer. A topic appearing in the corpus doesn't make a question answerable.
-- *"card not working"* : a terse query retrieved related procedures but no troubleshooting
-  content, so the guard escalated. This is a real limitation: vague queries should trigger a
-  **clarifying question** before escalation.
-
-Faithfulness measures groundedness, not completeness. Retrieval precision and
-answer-relevance metrics would be the next additions.
 
 ---
 
@@ -226,7 +232,7 @@ it-helpdesk-agent/
 ├── graph.py              # the LangGraph agent: state, nodes, routing, interrupt
 ├── app.py                # CLI runner: slot-filling, review/edit, approval
 ├── pipeline/             # offline ingestion: parse → chunk → enrich → embed → load
-├── retrieval/            # hybrid search: expansion, vector + BM25, RRF, neighbours
+├── retrieval/            # hybrid search: vector + BM25, RRF, neighbours
 ├── agent/                # grounded generation, query rewriting, ticket operations
 ├── config.py             # model name and settings, in one place
 ├── eval/                 # routing, search and answer tests, run together or alone
@@ -259,6 +265,7 @@ CREATE TABLE documents (
     embedding     VECTOR(1536)
 );
 CREATE INDEX ON documents USING hnsw (embedding vector_cosine_ops);
+CREATE SEQUENCE IF NOT EXISTS ticket_number_seq START 1001;
 
 CREATE TABLE support_tickets (
     ticket_id     UUID PRIMARY KEY DEFAULT gen_random_uuid(),

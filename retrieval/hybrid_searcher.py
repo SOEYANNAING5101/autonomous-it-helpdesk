@@ -5,28 +5,10 @@ from openai import OpenAI
 import numpy as np
 from ingestion.database import get_conn, bm25index,documents_dict,corpus_ids
 from monitoring import track
-from config import CHAT_SETTINGS
 load_dotenv()
 
 client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
-# Temporary removed to try without it
-def expand_query(user_query):
-    system_instruction = """
-    You are an IT Helpdesk search optimizer for IBM Security Access Manager for Enterprise Single Sign-On, Help Desk Guide.
-    Expand the user's problem using ONLY relevant technical synonyms, root causes, 
-    and related concepts. Do not answer the question. 
-    Output a comma-separated list of keywords.
-    """
-    response = client.chat.completions.create(
-        **CHAT_SETTINGS,
-        messages=[
-            {"role":"developer","content":system_instruction},
-            {"role":"user","content":user_query}
-        ]
-    )
-    track(response)
-    llm_expansion = response.choices[0].message.content.strip()
-    return f"{user_query} {llm_expansion}"
+
 
 def compute_rrf(vector_ranks,bm25_ranks,k=60):
     rrf_scores = {}
@@ -48,11 +30,9 @@ def expand_with_neighbours(winning_ids):
 
 # testing with top_k 8 
 def retrieve_documents(user_query,top_k=8,expand_neighbours=True):
-    expanded_query = expand_query(user_query)
-    # expanded_query = user_query
     response = client.embeddings.create(
         model="text-embedding-3-small",
-        input=expanded_query
+        input=user_query
     )
     track(response,"text-embedding-3-small")
     user_vector = np.array(response.data[0].embedding)
@@ -71,7 +51,7 @@ def retrieve_documents(user_query,top_k=8,expand_neighbours=True):
     cursor.close()
 
     # Top 10 BM25 keyword matches
-    tokenized_query = re.findall(r'\w+', expanded_query.lower())  
+    tokenized_query = re.findall(r'\w+', user_query.lower())  
     raw_bm25_score = bm25index.get_scores(tokenized_query)
 
     scored_bm25_ids = list(zip(corpus_ids,raw_bm25_score))

@@ -41,7 +41,7 @@ def score_answers():
             fails.append({
                "q": case["q"],
                 "grounded": grade.grounded,
-                "answer":output.answer,
+                "answer":output.answers,
                 "answers_question": grade.answers_question,
                 "answerable_ok": same,
                 "reason": grade.reason, 

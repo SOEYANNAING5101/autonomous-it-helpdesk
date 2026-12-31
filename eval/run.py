@@ -31,4 +31,4 @@ def run_scorecard(label):
             print(f"{name:19}: {value}")
     
 if __name__ == '__main__':
-    run_scorecard("baseline, 43 questions")
+    run_scorecard("no query expansion, top_k 8, router fix")
