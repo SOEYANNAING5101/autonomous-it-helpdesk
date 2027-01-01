@@ -154,6 +154,7 @@ scores to `eval/results.json`:
 | Search | 23 | `python -m eval.search` |
 | Answers | 30 | `python -m eval.answers` |
 | **All of them** | | `python -m eval.run` |
+| Prompt injection (run separately) | 4 | `python -m eval.attacks` |
 
 | Score | Before | After |
 |---|---|---|
@@ -187,6 +188,7 @@ scores to `eval/results.json`:
 
 ### Performance
 Measured with GPT-4o mini, before the move to GPT-6 Luna and before query expansion was removed.
+Graph steps and LLM calls are also traced in LangSmith.
 
 Instrumented per turn (`monitoring.py` → `logs/turns.json`, aggregated by
 `summarize_logs.py`). Measured over a 19-turn session covering all five routes:
@@ -310,7 +312,8 @@ Honest list of what would be needed for production:
 - **Chunking experiments** — 256 characters chunks split procedures: without neighbouring chunks, recall fell from 100% to 82% on 5 questions. 512 with a larger overlap is worth testing. 
 - **Session ownership**: anyone with a session ID can open that conversation; production
   needs a check that the session belongs to the signed-in user
-- **Guardrails** — tests for prompt injection, including instructions hidden in documents
+- **False facts in documents** — injection tests cover hidden instructions, but a wrong
+  fact in a manual would be repeated, so new documents need a review before loading
 - **API and deployment** — it currently runs only from the command line
 - **Retention and deletion** — stored profiles need a TTL and a "forget me" path
 - **More tests** — follow-up questions and ticket details have no tests yet. The rewrite step sometimes adds details the user didn't say
