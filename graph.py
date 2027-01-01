@@ -2,6 +2,7 @@ import os
 from typing import TypedDict, Literal, Annotated
 from dotenv import load_dotenv
 from openai import OpenAI
+from langsmith.wrappers import wrap_openai
 from pydantic import BaseModel, Field
 
 from langgraph.graph import StateGraph, START, END
@@ -23,7 +24,7 @@ from monitoring import track
 from config import CHAT_SETTINGS
 
 load_dotenv()
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = wrap_openai(OpenAI(api_key=os.getenv("OPENAI_API_KEY")))
 _store_conn = Connection.connect(os.getenv("DATABASE_URL"), autocommit=True,
                                  keepalives=1, keepalives_idle=30,
                                  keepalives_interval=10, keepalives_count=5)

@@ -12,3 +12,4 @@ langgraph-checkpoint-postgres
 psycopg[binary]
 ragas
 pyarrow<24
+langsmith

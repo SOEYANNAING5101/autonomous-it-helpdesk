@@ -1,12 +1,13 @@
 import os
 import re
 from openai import OpenAI
+from langsmith.wrappers import wrap_openai
 from pydantic import BaseModel,Field
 from dotenv import load_dotenv
 from monitoring import track
 from config import CHAT_MODEL, CHAT_SETTINGS
 load_dotenv()
-client = OpenAI(api_key=os.getenv("OPENAI_API_KEY"))
+client = wrap_openai(OpenAI(api_key=os.getenv("OPENAI_API_KEY")))
 
 # Pydantic
 class HelpDeskResponse(BaseModel):

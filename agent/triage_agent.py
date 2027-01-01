@@ -4,6 +4,7 @@ from typing import Literal
 from pydantic import BaseModel, Field, field_validator
 from dotenv import load_dotenv
 from openai import OpenAI
+from langsmith.wrappers import wrap_openai
 from ingestion.database import get_conn
 from pydantic import BaseModel,Field
 from pydantic import ValidationError
@@ -11,7 +12,7 @@ from monitoring import track
 from config import CHAT_SETTINGS
 
 load_dotenv()
-client =OpenAI(api_key=os.getenv('OPENAI_API_KEY'))
+client =wrap_openai(OpenAI(api_key=os.getenv('OPENAI_API_KEY')))
 
 class TicketExtraction(BaseModel):
     username: str = Field(default="", description="The user's full name. Empty string if not provided.")
